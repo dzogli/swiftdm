@@ -593,6 +593,15 @@
     $('#set-speedlimit').value = String(settings.speedLimitKB ?? 0);
     $('#set-theme').value = settings.theme || 'system';
     $('#set-notify').checked = !!settings.notify;
+    const sc = settings.schedule || {};
+    $('#set-sort').checked = settings.sortByType !== false;
+    $('#set-autostart').checked = !!settings.autoStart;
+    $('#set-tray').checked = settings.closeToTray !== false;
+    $('#set-updates').checked = settings.checkUpdates !== false;
+    $('#set-sched').checked = !!sc.enabled;
+    $('#set-sched-start').value = sc.start || '01:00';
+    $('#set-sched-stop').value = sc.stop || '07:00';
+    $('#set-afterall').value = settings.afterAll || 'none';
   }
   async function saveSettings() {
     const patch = {
@@ -601,7 +610,17 @@
       maxConcurrent: clampInt(parseInt($('#set-concurrent').value, 10), 1, 10, 3),
       speedLimitKB: Math.max(0, parseInt($('#set-speedlimit').value, 10) || 0),
       theme: $('#set-theme').value || 'system',
-      notify: $('#set-notify').checked
+      notify: $('#set-notify').checked,
+      sortByType: $('#set-sort').checked,
+      autoStart: $('#set-autostart').checked,
+      closeToTray: $('#set-tray').checked,
+      checkUpdates: $('#set-updates').checked,
+      schedule: {
+        enabled: $('#set-sched').checked,
+        start: $('#set-sched-start').value || '01:00',
+        stop: $('#set-sched-stop').value || '07:00'
+      },
+      afterAll: $('#set-afterall').value || 'none'
     };
     try {
       const res = api.setSettings ? await api.setSettings(patch) : patch;
@@ -923,6 +942,16 @@
     if (api.onUpdate) api.onUpdate(handleUpdate);
     if (api.onAdded) api.onAdded(handleAdded);
     if (api.onRemoved) api.onRemoved(handleRemoved);
+    if (api.onPrefill) api.onPrefill((urls) => {
+      if (Array.isArray(urls) && urls.length) openDialog('add', urls.join('\n'));
+    });
+    if (api.onUpdateAvailable) api.onUpdateAvailable((u) => {
+      if (!u || !u.url) return;
+      $('#update-text').textContent = 'Доступна новая версия SwiftDM ' + u.version;
+      $('#update-banner').hidden = false;
+      $('#update-open').onclick = () => api.openRelease(u.url);
+      $('#update-close').onclick = () => { $('#update-banner').hidden = true; };
+    });
   }
 
   // ---------- Init ----------

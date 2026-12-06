@@ -452,3 +452,7 @@ button:focus-visible, .side-item:focus-visible, input:focus-visible, textarea:fo
 
 /* hidden attribute must always win over component display rules */
 [hidden] { display: none !important; }
+
+.update-banner{display:flex;align-items:center;gap:10px;padding:8px 14px;background:#1d4ed8;color:#fff;font-size:13px}
+.update-banner[hidden]{display:none!important}
+.update-banner span{flex:1}

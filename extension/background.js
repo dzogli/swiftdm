@@ -182,6 +182,10 @@ function setupContextMenu() {
         { id: "swiftdm-download", title: "Скачать через SwiftDM", contexts: ["link", "video", "audio", "image"] },
         () => void chrome.runtime.lastError
       );
+      chrome.contextMenus.create(
+        { id: "swiftdm-page-links", title: "Скачать все файлы со страницы (SwiftDM)", contexts: ["page"] },
+        () => void chrome.runtime.lastError
+      );
     });
   } catch (e) {
     /* ignore */
@@ -195,7 +199,58 @@ chrome.downloads.onCreated.addListener((item) => {
   handleDownloadCreated(item).catch(() => {});
 });
 
+const FILE_LINK = /\.(zip|rar|7z|tar|gz|tgz|bz2|xz|iso|dmg|pkg|exe|msi|apk|deb|rpm|pdf|docx?|xlsx?|pptx?|epub|mp3|m4a|flac|wav|ogg|mp4|mkv|webm|avi|mov|jpe?g|png|gif|webp|svg)$/i;
+
+// Runs inside the page: collects links that point to files.
+function collectFileLinks(patternSource) {
+  const re = new RegExp(patternSource, "i");
+  const out = [];
+  const seen = new Set();
+  for (const a of document.querySelectorAll("a[href]")) {
+    let u;
+    try { u = new URL(a.href); } catch (e) { continue; }
+    if (u.protocol !== "http:" && u.protocol !== "https:") continue;
+    if (!re.test(u.pathname)) continue;
+    if (seen.has(u.href)) continue;
+    seen.add(u.href);
+    out.push(u.href);
+    if (out.length >= 500) break;
+  }
+  return out;
+}
+
+async function sendPageLinks(tab) {
+  if (!tab || !tab.id || !chrome.scripting) return;
+  let urls = [];
+  try {
+    const res = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: collectFileLinks,
+      args: [FILE_LINK.source]
+    });
+    urls = (res && res[0] && res[0].result) || [];
+  } catch (e) {
+    notify("SwiftDM", "Не удалось прочитать ссылки на этой странице");
+    return;
+  }
+  if (!urls.length) {
+    notify("SwiftDM", "На странице не нашлось ссылок на файлы");
+    return;
+  }
+  try {
+    const res = await bridgeFetch(
+      "/links",
+      { method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, HDR), body: JSON.stringify({ urls, referer: tab.url }) },
+      15000
+    );
+    if (!res.ok) throw new Error("bad");
+  } catch (e) {
+    notify("SwiftDM не запущен", "Запустите приложение и попробуйте снова");
+  }
+}
+
 chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info && info.menuItemId === "swiftdm-page-links") { sendPageLinks(tab).catch(() => {}); return; }
   if (!info || info.menuItemId !== "swiftdm-download") return;
   const url = info.linkUrl || info.srcUrl;
   if (url) sendLink(url, info.pageUrl || (tab && tab.url)).catch(() => {});
@@ -292,7 +347,10 @@ try {
 function pickMedia(list) {
   const files = (list || []).filter((m) => m.kind === "file");
   files.sort((a, b) => (b.size - a.size) || (b.ts - a.ts));
-  return files[0] || null;
+  if (files[0]) return files[0];
+  // No plain file: an HLS stream (.m3u8) can be joined from its segments by SwiftDM.
+  const hls = (list || []).filter((m) => m.kind === "hls").sort((a, b) => b.ts - a.ts);
+  return hls[0] || null;
 }
 
 const TYPE_EXT = { "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov", "video/x-matroska": "mkv", "audio/mpeg": "mp3", "audio/mp4": "m4a", "audio/ogg": "ogg", "audio/webm": "weba", "audio/aac": "aac", "audio/wav": "wav" };
@@ -317,14 +375,15 @@ async function downloadVideo(msg, sender) {
   if (!url) {
     const list = mediaByTab.get(tabId) || [];
     const best = pickMedia(list);
-    if (!best) return { ok: false, error: list.some((m) => m.kind !== "file") ? "no-direct" : "no-media" };
+    if (!best) return { ok: false, error: list.some((m) => m.kind === "dash") ? "no-direct" : "no-media" };
     url = best.url;
     type = best.type;
   }
   if (!(await pingApp()).reachable) return { ok: false, error: "no-app" };
   const ext = extensionFor(url, type);
   const title = cleanTitle(msg.title);
-  const filename = title && ext ? title + "." + ext : undefined;
+  // Plain files get title.ext; for streams (.m3u8) SwiftDM adds the right extension itself.
+  const filename = title ? (ext ? title + "." + ext : title) : undefined;
   const referer = isHttpUrl(msg.pageUrl) ? msg.pageUrl : sender && sender.tab && sender.tab.url;
   const result = await postAdd(await buildPayload(url, filename, referer));
   if (result.ok && (await getSettings()).notifyOnSend) notify("Отправлено в SwiftDM", filename || url);

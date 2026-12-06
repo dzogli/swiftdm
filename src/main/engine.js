@@ -9,6 +9,7 @@ const path = require('path');
 const { URL } = require('url');
 const crypto = require('crypto');
 const { promisify } = require('util');
+const { downloadHls } = require('./hls');
 const fsWrite = promisify(fs.write);
 
 const MB = 1024 * 1024;
@@ -88,6 +89,7 @@ class DownloadEngine extends EventEmitter {
     this.defaultSegments = Math.max(1, Math.min(32, Number(segments) || 8));
     this.maxConcurrent = Math.max(1, Number(maxConcurrent) || 3);
     this.throttle = new Throttle(Number(speedLimit) || 0);
+    this.hold = false; // true: nothing new starts (used by the schedule)
 
     /** @type {Map<string, object>} id -> item (internal) */
     this.items = new Map();
@@ -167,6 +169,8 @@ class DownloadEngine extends EventEmitter {
       addedAt: Number(it.addedAt) || Date.now(),
       completedAt: Number(it.completedAt) || 0,
       headers: it.headers && typeof it.headers === 'object' ? { ...it.headers } : {},
+      kind: it.kind === 'hls' ? 'hls' : '',
+      hlsDone: Number(it.hlsDone) || 0,
       // runtime-only fields below (rebuilt):
       _reqs: [],
       _fds: [],
@@ -216,6 +220,8 @@ class DownloadEngine extends EventEmitter {
       addedAt: item.addedAt,
       completedAt: item.completedAt,
       headers: item.headers || {},
+      kind: item.kind || '',
+      hlsDone: item.hlsDone || 0,
     };
   }
 
@@ -274,6 +280,7 @@ class DownloadEngine extends EventEmitter {
       addedAt: item.addedAt,
       completedAt: item.completedAt,
       segmentCount: item.segmentCount,
+      kind: item.kind || '',
     };
   }
 
@@ -400,6 +407,8 @@ class DownloadEngine extends EventEmitter {
       addedAt: Date.now(),
       completedAt: 0,
       headers: headers && typeof headers === 'object' ? { ...headers } : {},
+      kind: this._isHlsUrl(url) ? 'hls' : '', // 'hls': .m3u8 stream joined from segments
+      hlsDone: 0, // HLS: number of segments already written to the part file
       _reqs: [],
       _fds: [],
       _speedSamples: [{ t: Date.now(), bytes: 0 }],
@@ -443,7 +452,7 @@ class DownloadEngine extends EventEmitter {
     let ok = true;
     try {
       if (!fs.existsSync(partPath)) ok = false;
-      else if (item.size > 0) {
+      else if (item.size > 0 && item.kind !== 'hls') {
         const st = fs.statSync(partPath);
         if (st.size !== item.size) ok = false;
       }
@@ -497,6 +506,32 @@ class DownloadEngine extends EventEmitter {
     this._statusChange(item, 'queued');
     this._scheduleSoon();
     return true;
+  }
+
+  setHold(on) {
+    this.hold = !!on;
+    if (!this.hold) this._scheduleSoon();
+  }
+
+  // Move a finished download into another folder (used for sorting by file type).
+  moveCompleted(id, newDir) {
+    const item = this.items.get(id);
+    if (!item || item.status !== 'completed') return null;
+    const from = path.join(item.dir, item.filename);
+    if (!fs.existsSync(from)) return null;
+    const name = this._uniqueTargetPath(newDir, item.filename);
+    const to = path.join(newDir, name);
+    try {
+      fs.renameSync(from, to);
+    } catch (e) {
+      if (e.code !== 'EXDEV') return null;
+      try { fs.copyFileSync(from, to); fs.unlinkSync(from); } catch (_) { return null; }
+    }
+    item.dir = newDir;
+    item.filename = name;
+    this._saveSoon();
+    this._emitUpdate(item, { force: true, immediate: true });
+    return to;
   }
 
   setMaxConcurrent(n) {
@@ -680,6 +715,7 @@ class DownloadEngine extends EventEmitter {
 
   _resetProgress(item) {
     item.downloaded = 0;
+    item.hlsDone = 0;
     item.segments = [];
     item.singleStream = false;
     item._retries = 0;
@@ -734,7 +770,7 @@ class DownloadEngine extends EventEmitter {
   }
 
   _schedule() {
-    if (this._destroyed) return;
+    if (this._destroyed || this.hold) return;
     let running = 0;
     for (const it of this.items.values()) {
       if (it.status === 'downloading') running++;
@@ -1044,6 +1080,10 @@ class DownloadEngine extends EventEmitter {
     this._emitUpdate(item, { force: true });
 
     try {
+      if (item.kind === 'hls') {
+        await this._runHls(item);
+        return;
+      }
       // If we don't yet know size / segments, probe.
       if (!item.filename || item.segments.length === 0 || item.size < 0) {
         await this._probe(item);
@@ -1360,6 +1400,95 @@ class DownloadEngine extends EventEmitter {
         st.res = null;
       }
     }
+  }
+
+  _isHlsUrl(url) {
+    try { return /.m3u8$/i.test(new URL(url).pathname); } catch (_) { return false; }
+  }
+
+  // Whole response body as a Buffer (playlists, keys, HLS segments). Honors pause/cancel.
+  async _fetchBuffer(url, headers, item) {
+    const res = await this._sendRequest(url, 'GET', { ...(headers || {}) });
+    item._reqs.push(res);
+    const code = res.statusCode || 0;
+    if (code !== 200) {
+      res.resume();
+      throw Object.assign(new Error(`HTTP ${code}`), { fatal: code >= 400 && code < 500 && code !== 408 && code !== 429 });
+    }
+    res.setTimeout(SOCKET_IDLE_TIMEOUT, () => res.destroy(new Error('Socket timeout')));
+    const chunks = [];
+    for await (const c of res) {
+      while (this.throttle.enabled && !item._aborted) {
+        const th = this.throttle.take(c.length); // global speed limit applies to HLS too
+        if (th.ok) break;
+        await this._napUntil(th.waitMs, () => item._aborted);
+      }
+      chunks.push(c);
+    }
+    return Buffer.concat(chunks);
+  }
+
+  // HLS (.m3u8): download segments in parallel, join them in order into one file.
+  async _runHls(item) {
+    const runId = (item._runId = (item._runId || 0) + 1);
+    const stale = () => item._aborted || item._runId !== runId;
+
+    // Name: <base>.ts while downloading, the real extension (ts or mp4) is set at the end.
+    let base = (item.filename || this._deriveFilenameFromUrl(item.url) || 'video').replace(/.(m3u8|ts|mp4)$/i, '');
+    base = this._sanitizeName(base);
+    if (!item.filename) item.filename = this._uniqueTargetPath(item.dir, base + '.ts');
+    try { fs.mkdirSync(item.dir, { recursive: true }); } catch (_) { /* ignore */ }
+    const partPath = this._findPartPath(item);
+
+    // Resume only if the part file holds exactly what we recorded.
+    let start = item.hlsDone || 0;
+    if (start > 0) {
+      try {
+        const st = fs.statSync(partPath);
+        if (st.size < item.downloaded) start = 0;
+        else if (st.size > item.downloaded) fs.truncateSync(partPath, item.downloaded);
+      } catch (_) { start = 0; }
+    }
+    if (start === 0) { item.hlsDone = 0; item.downloaded = 0; }
+
+    this._statusChange(item, 'downloading');
+    let result;
+    try {
+      result = await downloadHls({
+        url: item.url,
+        outPath: partPath,
+        concurrency: Math.min(16, Math.max(2, item.segmentCount || 6)),
+        startSegment: start,
+        shouldStop: stale,
+        fetchBuffer: (u) => this._fetchBuffer(u, item.headers, item),
+        onProgress: ({ done, total, bytes }) => {
+          item.hlsDone = done;
+          item.downloaded = bytes;
+          item.size = Math.max(bytes, Math.round((bytes / done) * total)); // estimate until the end
+          item.segments = [{ start: 0, end: Math.max(0, item.size - 1), downloaded: bytes }];
+          this._recordSample(item);
+        },
+      });
+    } catch (err) {
+      if (stale()) return;
+      const known = {
+        LIVE_NOT_SUPPORTED: 'Прямые трансляции не поддерживаются',
+        DRM_NOT_SUPPORTED: 'Видео защищено (DRM), скачать его нельзя',
+        BYTERANGE_NOT_SUPPORTED: 'Такой формат потокового видео не поддерживается',
+      };
+      throw new Error(known[err && err.message] || (err && err.message) || String(err));
+    }
+    if (stale()) return;
+
+    // Final name with the real extension, then move the part file into place.
+    const finalName = this._uniqueTargetPath(item.dir, base + '.' + result.ext);
+    await fsp.rename(partPath, path.join(item.dir, finalName));
+    item.filename = finalName;
+    item.size = item.downloaded = result.bytes;
+    item.segments = [{ start: 0, end: Math.max(0, result.bytes - 1), downloaded: result.bytes }];
+    item._running = false;
+    this._statusChange(item, 'completed');
+    this._scheduleSoon();
   }
 
   async _finalize(item) {

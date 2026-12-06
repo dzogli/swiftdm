@@ -69,10 +69,18 @@ const sender = { tab: { id: 7, url: 'https://site.example/watch' } };
     assert.strictEqual(r.ok, false);
     assert.strictEqual(r.error, 'no-media');
   });
-  await t('HLS-only page -> no-direct (honest message)', async () => {
+  await t('HLS-only page -> the playlist url is sent, name without extension', async () => {
+    posts.length = 0;
     listeners.wr(resp('https://cdn.example/live/index.m3u8', 200, { 'content-type': 'application/vnd.apple.mpegurl' }));
-    const r = await ask({ type: 'downloadVideo', url: null, title: 'T' }, sender);
-    assert.strictEqual(r.error, 'no-direct');
+    const r = await ask({ type: 'downloadVideo', url: null, title: 'My stream' }, sender);
+    assert.strictEqual(r.ok, true);
+    assert.strictEqual(posts[0].url, 'https://cdn.example/live/index.m3u8');
+    assert.strictEqual(posts[0].filename, 'My stream');
+  });
+  await t('DASH-only page -> no-direct (honest message)', async () => {
+    listeners.tabsUpd(7, { status: 'loading', url: 'https://dash.example/' });
+    listeners.wr(resp('https://cdn.example/manifest.mpd', 200, { 'content-type': 'application/dash+xml' }));
+    assert.strictEqual((await ask({ type: 'downloadVideo', url: null, title: 'T' }, sender)).error, 'no-direct');
   });
   await t('direct <video src> url is used as is', async () => {
     posts.length = 0;

@@ -10,6 +10,11 @@
 </head>
 <body>
 <div id="app">
+  <div id="update-banner" class="update-banner" hidden>
+    <span id="update-text"></span>
+    <button id="update-open" class="btn" type="button">Открыть страницу загрузки</button>
+    <button id="update-close" class="btn btn-icon" type="button" aria-label="Скрыть">✕</button>
+  </div>
   <header class="toolbar">
     <div class="toolbar-left">
       <button id="btn-add" class="btn btn-primary" aria-label="Добавить загрузку" title="Добавить загрузку (Ctrl+N)">
@@ -167,6 +172,39 @@
       <label class="checkbox-row">
         <input id="set-notify" type="checkbox">
         <span>Показывать уведомления по завершении</span>
+      </label>
+      <label class="checkbox-row">
+        <input id="set-sort" type="checkbox">
+        <span>Раскладывать готовые файлы по папкам (Видео, Музыка, Архивы…)</span>
+      </label>
+      <label class="checkbox-row">
+        <input id="set-autostart" type="checkbox">
+        <span>Запускать вместе с системой (в трее)</span>
+      </label>
+      <label class="checkbox-row">
+        <input id="set-tray" type="checkbox">
+        <span>Крестик сворачивает в трей, загрузки продолжаются</span>
+      </label>
+      <label class="checkbox-row">
+        <input id="set-updates" type="checkbox">
+        <span>Проверять наличие новой версии</span>
+      </label>
+      <label class="checkbox-row">
+        <input id="set-sched" type="checkbox">
+        <span>Качать только по расписанию</span>
+      </label>
+      <label class="field field-inline">
+        <span class="field-label">С / До</span>
+        <span><input id="set-sched-start" type="time"> — <input id="set-sched-stop" type="time"></span>
+      </label>
+      <label class="field field-inline">
+        <span class="field-label">Когда все загрузки завершатся</span>
+        <select id="set-afterall">
+          <option value="none">Ничего не делать</option>
+          <option value="quit">Закрыть SwiftDM</option>
+          <option value="sleep">Спящий режим</option>
+          <option value="shutdown">Выключить компьютер</option>
+        </select>
       </label>
     </div>
     <div class="modal-footer">

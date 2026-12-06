@@ -15,7 +15,7 @@ const PORT = 17891;
 const EXT_ORIGIN = /^chrome-extension:\/\/[a-p]{32}$/;
 const LOCAL_HOST = /^(127\.0\.0\.1|localhost):\d+$/;
 
-function startBridge({ onAdd, version, port = PORT }) {
+function startBridge({ onAdd, onLinks, version, port = PORT }) {
   const server = http.createServer((req, res) => {
     const origin = req.headers.origin || '';
     const fetchSite = req.headers['sec-fetch-site'];
@@ -63,6 +63,28 @@ function startBridge({ onAdd, version, port = PORT }) {
         try {
           const id = onAdd({ url: msg.url, filename: typeof msg.filename === 'string' ? msg.filename : undefined, headers });
           send(200, { ok: true, id });
+        } catch (e) {
+          send(500, { error: String((e && e.message) || e) });
+        }
+      });
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/links') {
+      let body = '';
+      req.on('data', (c) => {
+        body += c;
+        if (body.length > 1048576) req.destroy();
+      });
+      req.on('end', () => {
+        let msg;
+        try { msg = JSON.parse(body); } catch (_) { return send(400, { error: 'bad json' }); }
+        const list = msg && Array.isArray(msg.urls) ? msg.urls : null;
+        if (!list) return send(400, { error: 'bad urls' });
+        const urls = [...new Set(list.filter((u) => typeof u === 'string' && /^https?:\/\//i.test(u) && u.length < 4096))].slice(0, 500);
+        if (!urls.length) return send(400, { error: 'no urls' });
+        try {
+          if (onLinks) onLinks(urls);
+          send(200, { ok: true, count: urls.length });
         } catch (e) {
           send(500, { error: String((e && e.message) || e) });
         }

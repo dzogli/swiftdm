@@ -27,4 +27,8 @@ contextBridge.exposeInMainWorld('api', {
   onUpdate: (cb) => on('dl:update', cb),
   onAdded: (cb) => on('dl:added', cb),
   onRemoved: (cb) => on('dl:removed', cb),
+  onPrefill: (cb) => on('prefill:add', cb),
+  onUpdateAvailable: (cb) => on('update:available', cb),
+  checkUpdate: () => ipcRenderer.invoke('update:check'),
+  openRelease: (url) => ipcRenderer.invoke('app:openRelease', url),
 });

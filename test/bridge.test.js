@@ -44,13 +44,26 @@ function call(method, urlPath, { origin, host, headers = {}, body } = {}) {
 
   const engine = new DownloadEngine({ stateFile: path.join(dir, 's.json'), defaultDir: dir });
   const added = [];
-  const bridge = startBridge({ port: 0, version: '9.9.9', onAdd: (m) => { added.push(m); return engine.add({ ...m, dir }); } });
+  const links = [];
+  const bridge = startBridge({ port: 0, version: '9.9.9', onLinks: (u) => links.push(u), onAdd: (m) => { added.push(m); return engine.add({ ...m, dir }); } });
   await new Promise((r) => bridge.once('listening', r));
   PORT = bridge.address().port;
 
   let n = 0;
   const t = async (name, fn) => { try { await fn(); console.log('  ok  ', name); n++; } catch (e) { console.log('  FAIL', name, '\n      ', e.message); process.exitCode = 1; } };
   const X = { 'X-SwiftDM': '1' };
+
+  await t('/links: dedupes, keeps only http(s), rejects web pages and junk', async () => {
+    const body = { urls: ['https://a.example/1.zip', 'https://a.example/1.zip', 'javascript:alert(1)', 'ftp://x/y', 'http://b.example/2.pdf'] };
+    const r = await call('POST', '/links', { origin: EXT, headers: X, body });
+    assert.strictEqual(r.status, 200);
+    assert.deepStrictEqual(links[0], ['https://a.example/1.zip', 'http://b.example/2.pdf']);
+    assert.strictEqual((await call('POST', '/links', { origin: EXT, headers: X, body: { urls: ['javascript:1'] } })).status, 400);
+    assert.strictEqual((await call('POST', '/links', { origin: EXT, headers: X, body: { urls: 'x' } })).status, 400);
+    assert.strictEqual((await call('POST', '/links', { origin: 'https://evil.example', headers: X, body })).status, 403);
+    assert.strictEqual((await call('POST', '/links', { origin: EXT, body })).status, 403);
+    assert.strictEqual(links.length, 1);
+  });
 
   await t('ping works for extension origin', async () => {
     const r = await call('GET', '/ping', { origin: EXT, headers: X });

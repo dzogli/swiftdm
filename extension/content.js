@@ -122,7 +122,7 @@
   function directUrl(v) {
     const src = v.currentSrc || v.src || "";
     if (!/^https?:\/\//i.test(src)) return null;
-    if (/\.(m3u8|mpd)(\?|#|$)/i.test(src)) return null;
+    if (/\.mpd(\?|#|$)/i.test(src)) return null; // DASH is not supported
     return src;
   }
 
@@ -133,7 +133,7 @@
     const r = await send({ type: "downloadVideo", url: directUrl(current), pageUrl: location.href, title: document.title });
     if (r && r.ok) toast("Отправлено в SwiftDM");
     else if (r && r.error === "no-app") toast("SwiftDM не запущен. Запустите приложение и попробуйте снова.");
-    else if (r && r.error === "no-direct") toast("У этого видео нет прямой ссылки: сайт отдаёт его потоком (HLS/DASH). Такие видео пока не поддерживаются.");
+    else if (r && r.error === "no-direct") toast("Это видео в формате DASH (кусочками). Такой формат пока не поддерживается.");
     else if (r && r.error === "no-media") toast("Видео для скачивания не найдено. Запустите воспроизведение и попробуйте ещё раз.");
     else toast("Не удалось отправить в SwiftDM.");
   }
