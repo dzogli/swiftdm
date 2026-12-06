@@ -56,23 +56,18 @@ class Throttle {
     }
   }
 
-  // Try to consume `n` bytes. Returns true if allowed (tokens deducted).
-  // Returns false and amount of ms to wait if not enough tokens.
-  // For large reads we allow partial: consume what we can and tell caller how
-  // long to wait. Callers typically check before reading a chunk.
+  // Charge `n` bytes. The bucket may go into debt (negative tokens), so a chunk
+  // bigger than the bucket still passes and the debt is paid by waiting.
+  // Returns { ok: true } when the caller may proceed, or { ok: false, waitMs }
+  // when it must wait (nothing is charged in that case).
   take(n) {
     if (!this.enabled) return { ok: true, waitMs: 0 };
     this._refill();
-    if (this.tokens >= n) {
+    if (this.tokens >= 0) {
       this.tokens -= n;
       return { ok: true, waitMs: 0 };
     }
-    // Not enough; compute wait for a fraction. We schedule a resume.
-    const deficit = n - this.tokens;
-    // Do not starve; consume available tokens.
-    this.tokens = 0;
-    const waitMs = Math.max(20, Math.ceil((deficit / this.rate) * 1000));
-    return { ok: false, waitMs };
+    return { ok: false, waitMs: Math.max(20, Math.ceil((-this.tokens / this.rate) * 1000)) };
   }
 }
 
