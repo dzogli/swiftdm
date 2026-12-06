@@ -4,6 +4,9 @@
   if (window.__swiftdmContent) return;
   window.__swiftdmContent = true;
 
+  // YouTube is deliberately not supported: no button there.
+  if (/(^|\.)(youtube\.com|youtube-nocookie\.com|youtu\.be)$/i.test(location.hostname)) return;
+
   const MIN_W = 200;
   const MIN_H = 110;
   const videos = new Set();
