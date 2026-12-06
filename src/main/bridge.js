@@ -1,32 +1,57 @@
 'use strict';
 // Local bridge: lets the SwiftDM Chrome extension hand downloads to the app.
-// Listens on 127.0.0.1 only. Requests must come from a browser extension origin
-// (web pages cannot fake the Origin header) and carry a custom header, which
-// also forces a CORS preflight. Host header is checked against DNS rebinding.
+//
+// Security model (listens on 127.0.0.1 only):
+//  - Host header must be 127.0.0.1/localhost (blocks DNS rebinding).
+//  - Every request must carry the custom header X-SwiftDM. A web page cannot send a custom
+//    header cross-origin without a CORS preflight, and the preflight is answered only for
+//    chrome-extension:// origins, so web pages are locked out.
+//  - If an Origin header is present it must be an extension. Chrome omits Origin on requests
+//    from an extension that has host permission (Sec-Fetch-Site: none), so a missing Origin
+//    is accepted, but a Sec-Fetch-Site that says "cross-site"/"same-site" (a web page) is not.
 const http = require('http');
 
 const PORT = 17891;
+const EXT_ORIGIN = /^chrome-extension:\/\/[a-p]{32}$/;
+const LOCAL_HOST = /^(127\.0\.0\.1|localhost):\d+$/;
 
 function startBridge({ onAdd, version }) {
   const server = http.createServer((req, res) => {
     const origin = req.headers.origin || '';
-    const okOrigin = /^chrome-extension:\/\/[a-p]{32}$/.test(origin);
-    const okHost = /^(127\.0\.0\.1|localhost):\d+$/.test(req.headers.host || '');
-    const cors = okOrigin
-      ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Headers': 'X-SwiftDM, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', Vary: 'Origin' }
+    const fetchSite = req.headers['sec-fetch-site'];
+    const isExtOrigin = EXT_ORIGIN.test(origin);
+
+    const cors = isExtOrigin
+      ? {
+          'Access-Control-Allow-Origin': origin,
+          'Access-Control-Allow-Headers': 'X-SwiftDM, Content-Type',
+          'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+          Vary: 'Origin',
+        }
       : {};
     const send = (code, obj) => {
       res.writeHead(code, { 'Content-Type': 'application/json', ...cors });
       res.end(JSON.stringify(obj));
     };
-    if (!okHost || !okOrigin) return send(403, { error: 'forbidden' });
-    if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
+
+    const hostOk = LOCAL_HOST.test(req.headers.host || '');
+    const originOk = origin ? isExtOrigin : !fetchSite || fetchSite === 'none';
+    if (!hostOk || !originOk) return send(403, { error: 'forbidden' });
+
+    if (req.method === 'OPTIONS') {
+      if (!isExtOrigin) return send(403, { error: 'forbidden' });
+      res.writeHead(204, cors);
+      return res.end();
+    }
     if (req.headers['x-swiftdm'] !== '1') return send(403, { error: 'forbidden' });
 
     if (req.method === 'GET' && req.url === '/ping') return send(200, { app: 'SwiftDM', version });
     if (req.method === 'POST' && req.url === '/add') {
       let body = '';
-      req.on('data', (c) => { body += c; if (body.length > 65536) req.destroy(); });
+      req.on('data', (c) => {
+        body += c;
+        if (body.length > 65536) req.destroy();
+      });
       req.on('end', () => {
         let msg;
         try { msg = JSON.parse(body); } catch (_) { return send(400, { error: 'bad json' }); }
@@ -38,7 +63,9 @@ function startBridge({ onAdd, version }) {
         try {
           const id = onAdd({ url: msg.url, filename: typeof msg.filename === 'string' ? msg.filename : undefined, headers });
           send(200, { ok: true, id });
-        } catch (e) { send(500, { error: String(e && e.message || e) }); }
+        } catch (e) {
+          send(500, { error: String((e && e.message) || e) });
+        }
       });
       return;
     }

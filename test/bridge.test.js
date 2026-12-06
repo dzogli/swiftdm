@@ -61,8 +61,26 @@ function call(method, urlPath, { origin, host, headers = {}, body } = {}) {
     assert.strictEqual(r.status, 403);
     assert(!r.headers['access-control-allow-origin']);
   });
-  await t('no Origin (curl/other process) is rejected', async () => {
-    assert.strictEqual((await call('GET', '/ping', { headers: X })).status, 403);
+  await t('REAL Chrome extension request: no Origin, Sec-Fetch-Site none -> accepted', async () => {
+    const r = await call('GET', '/ping', { headers: { ...X, 'Sec-Fetch-Site': 'none', 'Sec-Fetch-Mode': 'cors' } });
+    assert.strictEqual(r.status, 200);
+  });
+  await t('no Origin and no custom header -> rejected', async () => {
+    assert.strictEqual((await call('GET', '/ping', {})).status, 403);
+  });
+  await t('web page (Sec-Fetch-Site cross-site, no Origin) -> rejected', async () => {
+    assert.strictEqual((await call('GET', '/ping', { headers: { ...X, 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
+  });
+  await t('web page POST /add with web Origin -> rejected, nothing added', async () => {
+    const before = added.length;
+    const r = await call('POST', '/add', { origin: 'https://evil.example', headers: { ...X, 'Sec-Fetch-Site': 'cross-site' }, body: { url: 'http://127.0.0.1:1/x' } });
+    assert.strictEqual(r.status, 403);
+    assert.strictEqual(added.length, before);
+  });
+  await t('web page preflight is refused', async () => {
+    const r = await call('OPTIONS', '/add', { origin: 'https://evil.example' });
+    assert.strictEqual(r.status, 403);
+    assert(!r.headers['access-control-allow-origin']);
   });
   await t('DNS-rebinding Host is rejected', async () => {
     assert.strictEqual((await call('GET', '/ping', { origin: EXT, host: 'evil.example:17891', headers: X })).status, 403);
