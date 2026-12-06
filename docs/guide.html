@@ -1,0 +1,41 @@
+<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>SwiftDM: установка для Windows</title>
+<style>
+@page{size:A4;margin:18mm}
+body{font:14px/1.5 "Segoe UI",Arial,sans-serif;color:#1a1d23}
+h1{font-size:26px;margin:0 0 4px}
+.sub{color:#5b6270;margin:0 0 18px}
+h2{font-size:17px;margin:22px 0 8px;color:#1d4ed8}
+ol{padding-left:20px;margin:0}li{margin:6px 0}
+a{color:#1d4ed8}
+code{background:#eef1f6;padding:1px 6px;border-radius:4px;font-size:13px}
+.note{background:#f3f6fb;border-left:4px solid #1d4ed8;padding:8px 12px;margin:10px 0}
+</style></head><body>
+<h1>SwiftDM для Windows</h1>
+<p class="sub">Менеджер загрузок: качает файлы в несколько потоков, умеет перехватывать загрузки из Chrome.</p>
+
+<h2>1. Установить программу</h2>
+<ol>
+<li>Скачайте установщик: <a href="https://github.com/dzogli/swiftdm/releases/download/v0.4.1/SwiftDM-0.4.1-win-x64.exe">SwiftDM-0.4.1-win-x64.exe</a>.</li>
+<li>Запустите скачанный файл и дождитесь окончания установки. Программа откроется сама.</li>
+</ol>
+<div class="note">Windows может написать «Система Windows защитила ваш компьютер». Это потому, что программа без платной подписи. Нажмите «Подробнее», затем «Выполнить в любом случае».</div>
+
+<h2>2. Добавить расширение в Chrome</h2>
+<ol>
+<li>Скачайте архив: <a href="https://github.com/dzogli/swiftdm/releases/download/v0.4.1/SwiftDM-chrome-extension-v0.4.1.zip">SwiftDM-chrome-extension-v0.4.1.zip</a>.</li>
+<li>Распакуйте его в постоянную папку, например <code>C:\SwiftDM-extension</code> (потом её нельзя удалять и переносить).</li>
+<li>В адресной строке Chrome введите <code>chrome://extensions</code> и нажмите Enter.</li>
+<li>Справа вверху включите «Режим разработчика».</li>
+<li>Нажмите «Загрузить распакованное расширение» и выберите папку из пункта 2.</li>
+<li>Запустите SwiftDM. На значке расширения появится зелёная точка: всё связано.</li>
+</ol>
+
+<h2>Как пользоваться</h2>
+<ul>
+<li>Загрузки из Chrome теперь уходят в SwiftDM сами.</li>
+<li>Над видео на сайте появляется кнопка «Скачать с SwiftDM».</li>
+<li>Правый клик по ссылке: «Скачать через SwiftDM». Правый клик по пустому месту страницы: «Скачать все файлы со страницы».</li>
+<li>Если SwiftDM не запущен, Chrome качает как обычно.</li>
+</ul>
+<p>Все версии и файлы: <a href="https://github.com/dzogli/swiftdm/releases/latest">github.com/dzogli/swiftdm/releases/latest</a></p>
+</body></html>

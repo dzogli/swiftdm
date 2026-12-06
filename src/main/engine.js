@@ -688,6 +688,17 @@ class DownloadEngine extends EventEmitter {
     return '';
   }
 
+  _extFromContentType(ct) {
+    const t = String(ct || '').split(';')[0].trim().toLowerCase();
+    const map = {
+      'video/mp4': '.mp4', 'video/webm': '.webm', 'video/quicktime': '.mov', 'video/x-matroska': '.mkv', 'video/mpeg': '.mpg',
+      'audio/mpeg': '.mp3', 'audio/mp4': '.m4a', 'audio/aac': '.aac', 'audio/ogg': '.ogg', 'audio/wav': '.wav', 'audio/webm': '.weba', 'audio/flac': '.flac',
+      'image/jpeg': '.jpg', 'image/png': '.png', 'image/gif': '.gif', 'image/webp': '.webp',
+      'application/pdf': '.pdf', 'application/zip': '.zip', 'application/x-7z-compressed': '.7z', 'application/x-rar-compressed': '.rar',
+    };
+    return map[t] || '';
+  }
+
   _uniqueTargetPath(dir, filename) {
     try {
       fs.mkdirSync(dir, { recursive: true });
@@ -1003,6 +1014,11 @@ class DownloadEngine extends EventEmitter {
     if (!name) name = this._deriveFilenameFromUrl(finalUrl);
     if (!name) name = 'download';
     name = this._sanitizeName(name);
+    // No extension in the name (typical for CDN links): take it from Content-Type, so the file opens.
+    if (!path.extname(name)) {
+      const ext = this._extFromContentType(respHeaders && respHeaders['content-type']);
+      if (ext) name += ext;
+    }
     // Ensure unique target.
     try {
       fs.mkdirSync(item.dir, { recursive: true });

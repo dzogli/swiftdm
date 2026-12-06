@@ -19,6 +19,10 @@ let hits = { range: 0, full: 0 };
 const server = http.createServer((req, res) => {
   const u = req.url.split('?')[0];
   if (u === '/redir') { res.writeHead(302, { Location: '/file.bin' }); return res.end(); }
+  if (u === '/cdn/AbCdEf123/') { // CDN-style link: no extension in the name, only Content-Type
+    res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': small.length });
+    return req.method === 'HEAD' ? res.end() : res.end(small);
+  }
   if (u === '/small.bin') {
     res.writeHead(200, { 'Content-Length': small.length });
     return req.method === 'HEAD' ? res.end() : res.end(small);
@@ -87,6 +91,14 @@ function waitFor(engine, id, status, ms = 60000) {
     const it = await waitFor(e, id, 'completed');
     assert.strictEqual(it.filename, 'srv name.bin');
     assert.strictEqual(sha(fs.readFileSync(it.path)), EXPECT);
+    e.destroy();
+  });
+
+  await t('name without extension gets one from Content-Type', async () => {
+    const e = mk();
+    const id = e.add({ url: base + '/cdn/AbCdEf123/?sig=1', dir });
+    const it = await waitFor(e, id, 'completed');
+    assert.strictEqual(it.filename, 'AbCdEf123.mp4');
     e.destroy();
   });
 
