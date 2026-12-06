@@ -1103,157 +1103,76 @@ class DownloadEngine extends EventEmitter {
   async _runSingleStream(item) {
     const fd = this._ensureFd(item);
     if (fd == null) throw new Error('missing file descriptor');
-    const partPath = this._findPartPath(item);
-    let totalWritten = item.downloaded || 0;
+    const runId = (item._runId = (item._runId || 0) + 1);
+    const stale = () => item._aborted || item._runId !== runId;
+    let written = item.downloaded || 0;
     let attempt = 0;
 
-    const doRequest = async () => {
-      if (item._aborted) return;
-      const headers = { ...(item.headers || {}) };
-      // Range from current offset to resume wherever possible.
-      const startByte = item.singleStream ? totalWritten : 0;
-      if (item.resumable && item.size > 0 && startByte > 0) {
-        headers.Range = `bytes=${startByte}-`;
-      }
-      const res = await this._sendRequest(item.url, 'GET', headers);
-      const code = res.statusCode || 0;
-
-      if (code === 206) {
-        const cr = this._parseContentRange(res.headers['content-range']);
-        if (cr && cr.start !== startByte) {
-          res.resume();
-          throw new Error(`Server returned unexpected range start ${cr.start}`);
-        }
-      } else if (code >= 400 && code !== 416 && code !== 429 && code !== 503) {
-        res.resume();
-        throw new Error(`HTTP ${code} ${res.statusMessage || ''}`.trim());
-      } else if (code !== 200 && code !== 206) {
-        res.resume();
-        throw new Error(`Unexpected response ${code}`);
-      }
-
-      if (code === 200 && startByte > 0) {
-        // Server ignored range: restart from zero.
-        await fsp.truncate(partPath, 0).catch(() => {});
-        totalWritten = 0;
-        item.downloaded = 0;
-      }
-      if (item.size < 0) {
-        const cl = parseInt(res.headers['content-length'], 10);
-        if (!Number.isNaN(cl)) item.size = cl;
-      }
-
-      item._reqs.push(res);
-      const req = res.req || null;
-      if (req) item._reqs.push(req);
-
-      res.setTimeout(SOCKET_IDLE_TIMEOUT, () => {
-        try {
-          res.destroy(new Error('Socket timeout'));
-        } catch (_) {
-          /* ignore */
-        }
-      });
-
-      return new Promise((resolve, reject) => {
-        let finished = false;
-        const fail = (err) => {
-          if (finished) return;
-          finished = true;
-          cleanup();
-          try {
-            res.destroy();
-          } catch (_) {
-            /* ignore */
-          }
-          reject(err);
-        };
-        const succeed = () => {
-          if (finished) return;
-          finished = true;
-          cleanup();
-          resolve();
-        };
-        const cleanup = () => {
-          res.removeListener('data', onData);
-          res.removeListener('end', onEnd);
-          res.removeListener('error', onError);
-          res.removeListener('close', onClose);
-        };
-        const onData = (chunk) => {
-          if (item._aborted) {
-            fail(new Error('aborted'));
-            return;
-          }
-          // Throttle: pause if needed.
-          if (this.throttle.enabled) {
-            const t = this.throttle.take(chunk.length);
-            if (!t.ok) {
-              res.pause();
-              const wait = t.waitMs;
-              if (item._resumeWait) clearTimeout(item._resumeWait);
-              item._resumeWait = setTimeout(() => {
-                item._resumeWait = null;
-                if (!item._aborted && !finished) {
-                  try {
-                    res.resume();
-                  } catch (_) {
-                    /* ignore */
-                  }
-                }
-              }, wait);
-            }
-          }
-          // Write chunk at correct position (single stream => sequential).
-          const writePos = totalWritten;
-          totalWritten += chunk.length;
-          item.downloaded = totalWritten;
-          if (item.segments && item.segments[0]) {
-            item.segments[0].downloaded = totalWritten;
-          }
-          this._recordSample(item);
-          this._writeChunk(fd, chunk, writePos).catch((err) => fail(err));
-        };
-        const onEnd = () => succeed();
-        const onError = (err) => fail(err);
-        const onClose = () => {
-          if (!finished && !res.complete) fail(new Error('Connection closed prematurely'));
-        };
-        res.on('data', onData);
-        res.once('end', onEnd);
-        res.once('error', onError);
-        res.once('close', onClose);
-      });
-    };
-
-    while (!item._aborted) {
+    while (!stale()) {
+      let res;
       try {
-        await doRequest();
-        // Success path.
-        if (item._aborted) return;
-        if (item.size > 0 && totalWritten < item.size) {
-          // Content-length mismatch; retry.
-          throw new Error('Incomplete download (size mismatch)');
+        const headers = { ...(item.headers || {}) };
+        if (item.resumable && item.size > 0 && written > 0) headers.Range = `bytes=${written}-`;
+        res = await this._sendRequest(item.url, 'GET', headers);
+        if (stale()) { res.destroy(); return; }
+        item._reqs.push(res);
+        const code = res.statusCode || 0;
+        if (code === 416 && written > 0) { res.resume(); written = 0; item.downloaded = 0; throw Object.assign(new Error('Range rejected, restarting'), { retry: true }); }
+        if (code === 408 || code === 429 || code >= 500) { res.resume(); throw Object.assign(new Error(`HTTP ${code}`), { retry: true }); }
+        if (code >= 400 || (code !== 200 && code !== 206)) {
+          res.resume();
+          throw Object.assign(new Error(`HTTP ${code} ${res.statusMessage || ''}`.trim()), { fatal: true });
         }
-        item.downloaded = totalWritten;
-        if (item.size < 0) item.size = totalWritten;
-        if (item.segments && item.segments[0]) {
-          item.segments[0].downloaded = totalWritten;
-          item.segments[0].end = totalWritten > 0 ? totalWritten - 1 : -1;
+        if (code === 206) {
+          const cr = this._parseContentRange(res.headers['content-range']);
+          if (cr && cr.start !== written) { res.destroy(); throw Object.assign(new Error(`Unexpected range start ${cr.start}`), { fatal: true }); }
+        } else if (written > 0) {
+          // Server ignored our Range: start over from zero.
+          written = 0;
+          item.downloaded = 0;
+          fs.ftruncateSync(fd, 0);
         }
-        break;
+        if (item.size < 0) {
+          const cl = parseInt(res.headers['content-length'], 10);
+          if (!Number.isNaN(cl)) item.size = cl + written;
+        }
+        res.setTimeout(SOCKET_IDLE_TIMEOUT, () => res.destroy(new Error('Socket timeout')));
+
+        for await (const chunk of res) {
+          if (stale()) return;
+          while (this.throttle.enabled && !stale()) {
+            const t = this.throttle.take(chunk.length);
+            if (t.ok) break;
+            await this._napUntil(t.waitMs, stale);
+          }
+          if (stale()) return;
+          await this._writeChunk(fd, chunk, written); // awaited: backpressure + data is on disk before we finish
+          written += chunk.length;
+          attempt = 0;
+          item.downloaded = written;
+          if (item.segments && item.segments[0]) item.segments[0].downloaded = written;
+          this._recordSample(item);
+        }
+        if (stale()) return;
+        if (item.size > 0 && written < item.size) throw Object.assign(new Error('Connection closed early'), { retry: true });
+        break; // complete
       } catch (err) {
-        if (item._aborted) return;
+        try { if (res) res.destroy(); } catch (_) { /* ignore */ }
+        if (stale()) return;
+        if (err && err.fatal) throw err;
         attempt++;
-        if (attempt > MAX_SEGMENT_RETRIES) {
-          throw new Error(`Download failed after ${MAX_SEGMENT_RETRIES} retries: ${err.message}`);
-        }
-        const backoff = Math.pow(2, attempt - 1) * 1000;
-        await this._sleep(backoff, item);
+        if (attempt > MAX_SEGMENT_RETRIES) throw new Error(`Download failed after ${MAX_SEGMENT_RETRIES} retries: ${err.message}`);
+        await this._napUntil(Math.pow(2, attempt - 1) * 1000, stale);
       }
     }
 
-    if (item._aborted) return;
+    if (stale()) return;
+    item.downloaded = written;
+    if (item.size < 0) item.size = written;
+    if (item.segments && item.segments[0]) {
+      item.segments[0].downloaded = written;
+      item.segments[0].end = written > 0 ? written - 1 : -1;
+    }
     await this._finalize(item);
   }
 
@@ -1268,27 +1187,27 @@ class DownloadEngine extends EventEmitter {
     });
   }
 
+  /**
+   * Download all segments of an item in parallel. Each segment is driven by
+   * its own worker (_downloadSegment). When a worker finishes while others
+   * still have a lot left, the largest remaining tail is split in half and
+   * handed to a fresh worker, so every connection stays busy to the end.
+   */
   async _runSegments(item) {
     const fd = this._ensureFd(item);
     if (fd == null) throw new Error('missing file descriptor');
+    if (!item.segments || item.segments.length === 0) throw new Error('no segments');
 
-    // Each segment is driven by its own loop.
-    const segs = item.segments;
-    if (!segs || segs.length === 0) throw new Error('no segments');
+    // A run token: after pause/resume an old worker must never touch the file again.
+    const runId = (item._runId = (item._runId || 0) + 1);
+    const stale = () => item._aborted || item._runId !== runId;
+    const maxWorkers = Math.max(1, item.segments.length);
 
-    // Track active segment indices for resplit logic.
-    let allDoneResolve;
-    const allDone = new Promise((r) => (allDoneResolve = r));
-    let active = 0;
-    let finishedCount = 0;
-    let fatalError = null;
-    const segStates = segs.map((s) => ({
-      seg: s,
-      running: false,
-      done: false,
-      req: null,
-      res: null,
-    }));
+    let fatal = null;
+    let running = 0;
+    const states = new Set();
+    let finish;
+    const allDone = new Promise((r) => (finish = r));
 
     const updateDownloaded = () => {
       let total = 0;
@@ -1296,369 +1215,149 @@ class DownloadEngine extends EventEmitter {
       item.downloaded = total;
     };
 
-    const checkAllDone = () => {
-      if (fatalError) {
-        allDoneResolve();
-        return;
+    const trySplit = () => {
+      if (fatal || stale() || running >= maxWorkers || item.segments.length >= 64) return;
+      let best = null;
+      let bestAhead = 0;
+      let bestBase = 0;
+      for (const st of states) {
+        const seg = st.seg;
+        // First byte not yet claimed by this worker (includes the chunk being written).
+        const base = Math.max(seg.start + seg.downloaded, st.reserved);
+        const ahead = seg.end + 1 - base;
+        if (ahead > bestAhead) { best = st; bestAhead = ahead; bestBase = base; }
       }
-      if (finishedCount >= item.segments.length && active === 0) {
-        allDoneResolve();
-      }
+      if (!best || bestAhead <= RESPLIT_MIN_REMAINING) return;
+      const splitAt = bestBase + Math.floor(bestAhead / 2);
+      const seg = { start: splitAt, end: best.seg.end, downloaded: 0 };
+      best.seg.end = splitAt - 1; // synchronous: the next chunk of that worker sees it
+      item.segments.push(seg);
+      item.segmentCount = item.segments.length;
+      launch(seg);
+      this._saveSoon();
     };
 
-    // Run one segment loop; on completion (or when truncated) it resolves with
-    // { truncated: bool, newEnd } .
-    const runSegment = async (state) => {
-      const seg = state.seg;
-      state.running = true;
-      active++;
-      let attempt = 0;
-      try {
-        while (!item._aborted) {
-          const startByte = seg.start + seg.downloaded;
-          if (seg.downloaded >= seg.end - seg.start + 1 && seg.end >= 0) {
-            // already complete
-            break;
-          }
-          if (seg.end >= 0 && startByte > seg.end) break;
-          const reqEnd = seg.end;
-          const rangeEnd = reqEnd >= 0 ? reqEnd : '';
-          const headers = { ...(item.headers || {}) };
-          headers.Range = `bytes=${startByte}-${rangeEnd === '' ? '' : rangeEnd}`;
-
-          let res;
-          try {
-            res = await this._sendRequest(item.url, 'GET', headers);
-          } catch (err) {
-            if (item._aborted) return;
-            attempt++;
-            if (attempt > MAX_SEGMENT_RETRIES) {
-              throw new Error(`Segment retry limit exceeded: ${err.message}`);
-            }
-            await this._sleep(Math.pow(2, attempt - 1) * 1000, item);
-            continue;
-          }
-          state.res = res;
-          const code = res.statusCode || 0;
-          if (code === 200) {
-            // Server ignored range: fall back to single stream.
-            res.resume();
-            res.destroy();
-            throw new Error('SERVER_IGNORED_RANGE');
-          }
-          if (code === 416) {
-            // No content in range; treat as complete for this segment.
-            res.resume();
-            seg.downloaded = seg.end - seg.start + 1;
-            updateDownloaded();
-            break;
-          }
-          if (code === 429 || code === 503) {
-            res.resume();
-            attempt++;
-            if (attempt > MAX_SEGMENT_RETRIES) throw new Error(`HTTP ${code}`);
-            await this._sleep(Math.pow(2, attempt - 1) * 1000, item);
-            continue;
-          }
-          if (code >= 400) {
-            res.resume();
-            throw new Error(`HTTP ${code} ${res.statusMessage || ''}`.trim());
-          }
-          if (code !== 206) {
-            res.resume();
-            throw new Error(`Unexpected status ${code}`);
-          }
-          const cr = this._parseContentRange(res.headers['content-range']);
-          if (cr && cr.start !== startByte) {
-            res.resume();
-            throw new Error(`Bad range start ${cr.start}, expected ${startByte}`);
-          }
-
-          item._reqs.push(res);
-          if (res.req) item._reqs.push(res.req);
-
-          res.setTimeout(SOCKET_IDLE_TIMEOUT, () => {
-            try {
-              res.destroy(new Error('Socket timeout'));
-            } catch (_) {
-              /* ignore */
-            }
-          });
-
-          // Consume this response until segment completes or is truncated.
-          const result = await new Promise((resolve, reject) => {
-            let finished = false;
-            let bytesForThisConn = 0;
-            const remainingToRead = () =>
-              seg.end >= 0 ? seg.end - (seg.start + seg.downloaded) + 1 : Infinity;
-            const finish = (err, val) => {
-              if (finished) return;
-              finished = true;
-              res.removeListener('data', onData);
-              res.removeListener('end', onEnd);
-              res.removeListener('error', onError);
-              res.removeListener('close', onClose);
-              if (err) reject(err);
-              else resolve(val);
-            };
-            const onData = (chunk) => {
-              if (finished) return;
-              if (item._aborted) {
-                try {
-                  res.destroy();
-                } catch (_) {
-                  /* ignore */
-                }
-                return finish(new Error('aborted'));
-              }
-              // Truncation: original segment was shortened while streaming.
-              const remaining = remainingToRead();
-              if (remaining <= 0) {
-                res.pause();
-                try {
-                  res.destroy();
-                } catch (_) {
-                  /* ignore */
-                }
-                return finish(null, { done: true });
-              }
-              let chunkToWrite = chunk;
-              if (chunk.length > remaining) {
-                chunkToWrite = chunk.slice(0, remaining);
-              }
-              // Throttle
-              if (this.throttle.enabled) {
-                const t = this.throttle.take(chunkToWrite.length);
-                if (!t.ok) {
-                  res.pause();
-                  if (item._resumeWait) clearTimeout(item._resumeWait);
-                  item._resumeWait = setTimeout(() => {
-                    item._resumeWait = null;
-                    if (!item._aborted && !finished) {
-                      try {
-                        res.resume();
-                      } catch (_) {
-                        /* ignore */
-                      }
-                    }
-                  }, t.waitMs);
-                  if (t.waitMs > 0) {
-                    // We already consumed tokens for what we could; still write chunk.
-                  }
-                }
-              }
-              const writePos = seg.start + seg.downloaded;
-              seg.downloaded += chunkToWrite.length;
-              bytesForThisConn += chunkToWrite.length;
-              updateDownloaded();
-              this._recordSample(item);
-              this._writeChunk(fd, chunkToWrite, writePos).catch((err) => {
-                try {
-                  res.destroy();
-                } catch (_) {
-                  /* ignore */
-                }
-                finish(err);
-              });
-              const rem2 = remainingToRead();
-              if (rem2 <= 0) {
-                // We completed this segment's range.
-                res.pause();
-                try {
-                  res.destroy();
-                } catch (_) {
-                  /* ignore */
-                }
-                finish(null, { done: true });
-              }
-            };
-            const onEnd = () => {
-              finish(null, { done: false });
-            };
-            const onError = (err) => {
-              finish(err);
-            };
-            const onClose = () => {
-              if (!finished) {
-                if (!res.complete) finish(new Error('Connection closed'));
-                else finish(null, { done: false });
-              }
-            };
-            res.on('data', onData);
-            res.once('end', onEnd);
-            res.once('error', onError);
-            res.once('close', onClose);
-            state.res = res;
-          });
-
-          state.res = null;
-
-          if (item._aborted) return;
-
-          // Determine whether the segment is actually complete now.
-          const segTotal = seg.end - seg.start + 1;
-          if (seg.downloaded >= segTotal) {
-            break;
-          }
-          // Connection ended prematurely -> retry from current offset.
-          attempt++;
-          if (attempt > MAX_SEGMENT_RETRIES) {
-            throw new Error(
-              `Segment ${seg.start}-${seg.end} retry limit exceeded (downloaded ${seg.downloaded}/${segTotal})`
-            );
-          }
-          await this._sleep(Math.pow(2, attempt - 1) * 1000, item);
-        }
-      } catch (err) {
-        if (!item._aborted) {
-          if (err && err.message === 'SERVER_IGNORED_RANGE') {
-            throw err;
-          }
-          throw err;
-        }
-      } finally {
-        state.running = false;
-        active--;
-        if (!state.done) {
-          state.done = true;
-          finishedCount++;
-        }
-        checkAllDone();
-        // Try to resplit remaining work.
-        this._maybeResplit(item, segStates, updateDownloaded).catch(() => {});
-      }
+    const launch = (seg) => {
+      const st = { seg, res: null, reserved: 0 };
+      states.add(st);
+      running++;
+      this._downloadSegment(item, fd, seg, st, { stale, updateDownloaded, isFatal: () => !!fatal })
+        .catch((err) => {
+          if (stale() || fatal) return;
+          fatal = err;
+          for (const s of states) { try { if (s.res) s.res.destroy(); } catch (_) { /* ignore */ } }
+        })
+        .finally(() => {
+          states.delete(st);
+          running--;
+          if (!fatal && !stale()) trySplit();
+          if (running === 0) finish();
+        });
     };
 
-    // Start all segments.
-    for (const st of segStates) {
-      runSegment(st).catch((err) => {
-        if (fatalError) return;
-        if (item._aborted) return;
-        if (err && err.message === 'SERVER_IGNORED_RANGE') {
-          fatalError = err;
-          allDoneResolve();
-          return;
-        }
-        fatalError = err;
-        allDoneResolve();
-      });
+    for (const seg of item.segments.slice()) {
+      if (seg.end >= 0 && seg.downloaded >= seg.end - seg.start + 1) continue; // already complete
+      launch(seg);
     }
-
-    // Wait for all done.
+    if (running === 0) finish();
     await allDone;
 
-    if (fatalError) {
-      if (fatalError.message === 'SERVER_IGNORED_RANGE') {
-        // Restart in single stream mode.
+    if (stale()) return;
+
+    if (fatal) {
+      if (fatal.message === 'SERVER_IGNORED_RANGE') {
+        // Server does not really support ranges: restart as a single stream.
         item.singleStream = true;
         item.resumable = false;
         item.segments = [{ start: 0, end: item.size > 0 ? item.size - 1 : -1, downloaded: 0 }];
+        item.segmentCount = 1;
         item.downloaded = 0;
-        item._aborted = false;
         const partPath = this._findPartPath(item);
-        try {
-          fs.writeFileSync(partPath, Buffer.alloc(0));
-        } catch (_) {
-          /* ignore */
-        }
+        try { fs.writeFileSync(partPath, Buffer.alloc(0)); } catch (_) { /* ignore */ }
         this._cleanupItemFds(item);
-        const fd2 = await this._openPartFd(partPath, -1);
-        item._fds.push(fd2);
+        item._fds.push(await this._openPartFd(partPath, -1));
         await this._runSingleStream(item);
         return;
       }
-      throw fatalError;
+      throw fatal;
     }
 
-    if (item._aborted) return;
-
-    // Verify.
-    let total = 0;
-    for (const s of item.segments) total += s.downloaded;
-    item.downloaded = total;
-    if (item.size > 0 && total !== item.size) {
-      throw new Error(`Incomplete download: ${total}/${item.size} bytes`);
+    updateDownloaded();
+    if (item.size > 0 && item.downloaded !== item.size) {
+      throw new Error(`Incomplete download: ${item.downloaded}/${item.size} bytes`);
     }
     await this._finalize(item);
   }
 
+  /** Cancellable sleep that wakes up early when the run is stale or failed. */
+  async _napUntil(ms, shouldStop) {
+    while (ms > 0 && !shouldStop()) {
+      const step = Math.min(ms, 100);
+      await new Promise((r) => setTimeout(r, step));
+      ms -= step;
+    }
+  }
+
   /**
-   * Dynamic re-splitting: when a segment finishes and another still-running
-   * segment has more than RESPLIT_MIN_REMAINING bytes left, split the largest
-   * remaining segment's tail in half and start a new segment.
+   * One segment worker: downloads seg.start..seg.end (seg.end may shrink while
+   * running when the tail is handed to another worker). Retries with backoff.
    */
-  async _maybeResplit(item, segStates, updateDownloaded) {
-    if (item._aborted || item.singleStream) return;
-    if (!item.resumable) return;
-    // Find active (running, not done) segments with most remaining.
-    let best = null;
-    let bestRemaining = 0;
-    for (const st of segStates) {
-      if (!st.running) continue;
-      if (st.done) continue;
-      const seg = st.seg;
-      if (seg.end < 0) continue;
-      const total = seg.end - seg.start + 1;
-      const remaining = total - seg.downloaded;
-      if (remaining > bestRemaining) {
-        bestRemaining = remaining;
-        best = st;
-      }
-    }
-    if (!best || bestRemaining <= RESPLIT_MIN_REMAINING) return;
-    if (item.segments.length >= 32) return;
-
-    const seg = best.seg;
-    // Tail range to give away: half of the untouched remainder ahead of the
-    // segment's current write cursor (aligned to a byte boundary).
-    const total = seg.end - seg.start + 1;
-    const remaining = total - seg.downloaded;
-    const half = Math.floor(remaining / 2);
-    if (half < 1) return;
-    const splitAt = seg.start + seg.downloaded + remaining - half;
-    // New segment covers [splitAt, oldEnd]
-    const oldEnd = seg.end;
-    const newSeg = { start: splitAt, end: oldEnd, downloaded: 0 };
-    // Shorten the original segment.
-    seg.end = splitAt - 1;
-    item.segments.push(newSeg);
-    item.segmentCount = item.segments.length;
-
-    // The original segment's response may be paused at this point. Its data
-    // handler checks `seg.end` each time, and will destroy once the byte past
-    // seg.end is about to be written. Make sure it wakes up if paused.
-    const st = best;
-    if (st.res) {
+  async _downloadSegment(item, fd, seg, st, ctx) {
+    const { stale, updateDownloaded, isFatal } = ctx;
+    const stop = () => stale() || isFatal();
+    let attempt = 0;
+    while (!stop()) {
+      const pos = seg.start + seg.downloaded;
+      if (pos > seg.end) return; // done (or truncated up to our position)
+      let res;
       try {
-        if (st.res.isPaused && st.res.isPaused()) st.res.resume();
-      } catch (_) {
-        /* ignore */
+        res = await this._sendRequest(item.url, 'GET', { ...(item.headers || {}), Range: `bytes=${pos}-${seg.end}` });
+        if (stop()) { res.destroy(); return; }
+        st.res = res;
+        item._reqs.push(res);
+        const code = res.statusCode || 0;
+        if (code === 200) { res.destroy(); throw new Error('SERVER_IGNORED_RANGE'); }
+        if (code === 416) { res.resume(); throw new Error('HTTP 416 Range Not Satisfiable'); }
+        if (code === 429 || code === 503 || code >= 500) { res.resume(); const e = new Error(`HTTP ${code}`); e.retry = true; throw e; }
+        if (code >= 400 || code !== 206) { res.resume(); const e = new Error(`HTTP ${code} ${res.statusMessage || ''}`.trim()); e.fatal = true; throw e; }
+        const cr = this._parseContentRange(res.headers['content-range']);
+        if (cr && cr.start !== pos) { res.destroy(); const e = new Error(`Bad range start ${cr.start}, expected ${pos}`); e.fatal = true; throw e; }
+        res.setTimeout(SOCKET_IDLE_TIMEOUT, () => res.destroy(new Error('Socket timeout')));
+
+        for await (const chunk of res) {
+          if (stop()) return;
+          const wpos = seg.start + seg.downloaded;
+          const remaining = seg.end + 1 - wpos; // re-read every chunk: the tail may have been given away
+          if (remaining <= 0) break;
+          const buf = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
+          st.reserved = wpos + buf.length; // so a split never lands inside this write
+          while (this.throttle.enabled && !stop()) {
+            const t = this.throttle.take(buf.length);
+            if (t.ok) break;
+            await this._napUntil(t.waitMs, stop);
+          }
+          if (stop()) return;
+          await this._writeChunk(fd, buf, wpos);
+          seg.downloaded += buf.length;
+          attempt = 0;
+          updateDownloaded();
+          this._recordSample(item);
+          if (seg.start + seg.downloaded > seg.end) break;
+        }
+        res.destroy();
+        if (seg.start + seg.downloaded > seg.end) return; // complete
+        throw Object.assign(new Error('Connection closed early'), { retry: true });
+      } catch (err) {
+        try { if (res) res.destroy(); } catch (_) { /* ignore */ }
+        if (stop()) return;
+        if (err && (err.message === 'SERVER_IGNORED_RANGE' || err.fatal)) throw err;
+        attempt++;
+        if (attempt > MAX_SEGMENT_RETRIES) throw new Error(`Segment failed after ${MAX_SEGMENT_RETRIES} retries: ${err.message}`);
+        await this._napUntil(Math.pow(2, attempt - 1) * 1000, stop);
+      } finally {
+        st.res = null;
       }
     }
-
-    // Start new segment using the same machinery. We reuse a lightweight
-    // wrapper by importing the state object shape.
-    const newState = { seg: newSeg, running: false, done: false, req: null, res: null };
-    segStates.push(newState);
-    this._emitUpdate(item, { force: true });
-    this._saveSoon();
-
-    // Kick off the new segment. We need access to runSegment; refactor below.
-    // Since _maybeResplit is called from within runSegment's finally, we
-    // store a runner on item during _runSegments.
-    const runner = item._runSegmentFactory;
-    if (typeof runner === 'function') {
-      runner(newState).catch((err) => {
-        if (item._aborted) return;
-        if (err && err.message === 'SERVER_IGNORED_RANGE') {
-          item._segFatal = err;
-          return;
-        }
-        item._segFatal = item._segFatal || err;
-      });
-    }
-
-    updateDownloaded();
   }
 
   async _finalize(item) {
@@ -1692,16 +1391,5 @@ class DownloadEngine extends EventEmitter {
     }
   }
 }
-
-// Patch _runSegments to expose the runner factory used for resplitting.
-// We wrap the original implementation by injecting the factory before it runs
-// its segment loops. This keeps the resplit logic inside _runSegments while
-// still letting _maybeResplit start new segments.
-(function attachFactory() {
-  const orig = DownloadEngine.prototype._runSegments;
-  DownloadEngine.prototype._runSegments = async function patchedRunSegments(item) {
-    return orig.call(this, item);
-  };
-})();
 
 module.exports = { DownloadEngine };

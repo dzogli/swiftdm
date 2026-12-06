@@ -1,7 +1,7 @@
 {
   "name": "swiftdm",
   "productName": "SwiftDM",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Fast multi-segment download manager for Windows and macOS",
   "main": "src/main/main.js",
   "author": "dzogli",
