@@ -234,6 +234,18 @@
   }
 
   // ---------- Update row ----------
+  function fmtWhen(ts) {
+    if (!ts) return '';
+    const d = new Date(ts);
+    const pad = (n) => String(n).padStart(2, '0');
+    const hm = pad(d.getHours()) + ':' + pad(d.getMinutes());
+    const day = new Date(); day.setHours(0, 0, 0, 0);
+    const diff = Math.round((day - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
+    if (diff === 0) return 'сегодня ' + hm;
+    if (diff === 1) return 'вчера ' + hm;
+    return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear() + ' ' + hm;
+  }
+
   function updateRow(id) {
     const item = items.get(id);
     const refs = rows.get(id);
@@ -276,7 +288,9 @@
       refs.sep3.style.display = 'none';
       refs.etaEl.textContent = '';
     } else if (item.status === 'completed') {
-      refs.speedEl.textContent = 'Готово';
+      const when = fmtWhen(item.completedAt);
+      const folder = (item.dir || '').split(/[\\/]/).filter(Boolean).pop() || '';
+      refs.speedEl.textContent = 'Готово' + (when ? ' · ' + when : '') + (folder ? ' · папка «' + folder + '»' : '');
       refs.speedEl.className = 'speed';
       refs.speedEl.style.color = 'var(--success)';
       refs.sep2.style.display = 'none';
@@ -298,6 +312,8 @@
       refs.sep3.style.display = 'none';
       refs.etaEl.textContent = '';
     }
+
+    refs.el.title = item.status === 'completed' && item.dir ? item.dir + (item.filename ? '\\' + item.filename : '') : '';
 
     // progress
     refs.progress.className = 'progress ' + item.status;
