@@ -1,0 +1,5 @@
+node_modules/
+dist/
+*.part
+.DS_Store
+test/smoke-*.png

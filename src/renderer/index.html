@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>SwiftDM</title>
+<link rel="stylesheet" href="styles.css">
+<script src="renderer.js" defer></script>
+</head>
+<body>
+<div id="app">
+  <header class="toolbar">
+    <div class="toolbar-left">
+      <button id="btn-add" class="btn btn-primary" aria-label="Добавить загрузку" title="Добавить загрузку (Ctrl+N)">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <span>Добавить</span>
+      </button>
+      <button id="btn-resume-all" class="btn" aria-label="Возобновить все" title="Возобновить все">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 3l8 5-8 5V3z" fill="currentColor"/></svg>
+        <span>Возобновить все</span>
+      </button>
+      <button id="btn-pause-all" class="btn" aria-label="Приостановить все" title="Приостановить все">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="4" y="3" width="3" height="10" fill="currentColor"/><rect x="9" y="3" width="3" height="10" fill="currentColor"/></svg>
+        <span>Приостановить все</span>
+      </button>
+      <button id="btn-clear-completed" class="btn" aria-label="Очистить завершённые" title="Очистить завершённые">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 4h10M6 4V3h4v1M5 7v6M8 7v6M11 7v6M4 4l1 9h6l1-9" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Очистить завершённые</span>
+      </button>
+    </div>
+    <div class="toolbar-right">
+      <div class="search">
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        <input id="search" type="search" placeholder="Поиск по имени или ссылке" aria-label="Поиск загрузок" autocomplete="off" spellcheck="false">
+      </div>
+      <button id="btn-settings" class="btn btn-icon" aria-label="Настройки" title="Настройки">
+        <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path d="M8 5.2a2.8 2.8 0 100 5.6 2.8 2.8 0 000-5.6z" stroke="currentColor" stroke-width="1.3" fill="none"/><path d="M8 1.2l.7 1.7 1.8-.4 1.2 1.4-1 1.6 1 1.6-1.2 1.4-1.8-.4-.7 1.7-1.4.8-1-1.6H3.8l-.4-2L2 8l1.4-1.2-.4-2h1.9l1-1.6L8 1.2z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round" transform="translate(1.2 0)"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="body">
+    <aside class="sidebar" aria-label="Категории">
+      <div class="side-group">
+        <div class="side-header">Статус</div>
+        <button class="side-item" data-filter="all"><span class="dot dot-status-all"></span><span class="side-label">Все</span><span class="side-count" data-count="all">0</span></button>
+        <button class="side-item" data-filter="downloading"><span class="dot dot-status-downloading"></span><span class="side-label">Загружаются</span><span class="side-count" data-count="downloading">0</span></button>
+        <button class="side-item" data-filter="queued"><span class="dot dot-status-queued"></span><span class="side-label">В очереди</span><span class="side-count" data-count="queued">0</span></button>
+        <button class="side-item" data-filter="completed"><span class="dot dot-status-completed"></span><span class="side-label">Завершённые</span><span class="side-count" data-count="completed">0</span></button>
+        <button class="side-item" data-filter="error"><span class="dot dot-status-error"></span><span class="side-label">С ошибкой</span><span class="side-count" data-count="error">0</span></button>
+      </div>
+      <div class="side-group">
+        <div class="side-header">Тип файла</div>
+        <button class="side-item" data-filter="cat-video"><span class="badge badge-video badge-sm">MP4</span><span class="side-label">Видео</span><span class="side-count" data-count="cat-video">0</span></button>
+        <button class="side-item" data-filter="cat-audio"><span class="badge badge-audio badge-sm">MP3</span><span class="side-label">Музыка</span><span class="side-count" data-count="cat-audio">0</span></button>
+        <button class="side-item" data-filter="cat-archive"><span class="badge badge-archive badge-sm">ZIP</span><span class="side-label">Архивы</span><span class="side-count" data-count="cat-archive">0</span></button>
+        <button class="side-item" data-filter="cat-doc"><span class="badge badge-doc badge-sm">DOC</span><span class="side-label">Документы</span><span class="side-count" data-count="cat-doc">0</span></button>
+        <button class="side-item" data-filter="cat-app"><span class="badge badge-app badge-sm">EXE</span><span class="side-label">Программы</span><span class="side-count" data-count="cat-app">0</span></button>
+        <button class="side-item" data-filter="cat-other"><span class="badge badge-other badge-sm">? </span><span class="side-label">Прочее</span><span class="side-count" data-count="cat-other">0</span></button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div id="list" class="list" role="listbox" aria-label="Загрузки"></div>
+      <div id="empty" class="empty" hidden>
+        <svg viewBox="0 0 120 120" width="120" height="120" aria-hidden="true">
+          <rect x="18" y="26" width="84" height="60" rx="8" fill="none" stroke="currentColor" stroke-width="3" opacity=".35"/>
+          <path d="M60 40v26M50 58l10 10 10-10" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity=".8"/>
+          <rect x="34" y="92" width="52" height="4" rx="2" fill="currentColor" opacity=".25"/>
+        </svg>
+        <p>Загрузок пока нет. Нажмите «Добавить» или перетащите ссылку в окно.</p>
+      </div>
+    </main>
+  </div>
+
+  <footer class="statusbar">
+    <div class="status-left">
+      <span id="status-active" class="status-chip">Активных: <b>0</b></span>
+      <span id="status-speed" class="status-chip">Скорость: <b>0 Б/с</b></span>
+    </div>
+    <div class="status-right">
+      <span id="status-total" class="status-chip">Скачано всего: <b>0 Б</b></span>
+    </div>
+  </footer>
+</div>
+
+<!-- Drop overlay -->
+<div id="drop-overlay" class="drop-overlay" hidden>
+  <div class="drop-card">
+    <svg viewBox="0 0 48 48" width="48" height="48" aria-hidden="true"><path d="M24 10v22M14 24l10 10 10-10" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 38h28" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity=".5"/></svg>
+    <div>Отпустите, чтобы добавить ссылку</div>
+  </div>
+</div>
+
+<!-- Add dialog -->
+<div id="dialog-add" class="modal-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="add-title">
+    <div class="modal-header">
+      <h2 id="add-title">Новая загрузка</h2>
+      <button class="btn btn-icon modal-close" data-close="dialog-add" aria-label="Закрыть" title="Закрыть (Esc)">✕</button>
+    </div>
+    <div class="modal-body">
+      <label class="field">
+        <span class="field-label">Ссылки (по одной в строке)</span>
+        <textarea id="add-urls" rows="5" placeholder="https://example.com/file.zip" spellcheck="false"></textarea>
+      </label>
+      <div id="add-error" class="inline-error" hidden></div>
+      <label class="field">
+        <span class="field-label">Папка для сохранения</span>
+        <div class="field-row">
+          <input id="add-dir" type="text" readonly>
+          <button id="add-browse" class="btn" type="button">Обзор</button>
+        </div>
+      </label>
+      <label class="field field-inline">
+        <span class="field-label">Потоков (сегментов)</span>
+        <select id="add-segments">
+          <option>1</option><option>2</option><option selected>4</option><option>8</option><option>16</option><option>32</option>
+        </select>
+      </label>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" data-close="dialog-add">Отмена</button>
+      <button id="add-submit" class="btn btn-primary">Скачать</button>
+    </div>
+  </div>
+</div>
+
+<!-- Settings dialog -->
+<div id="dialog-settings" class="modal-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-header">
+      <h2 id="settings-title">Настройки</h2>
+      <button class="btn btn-icon modal-close" data-close="dialog-settings" aria-label="Закрыть" title="Закрыть (Esc)">✕</button>
+    </div>
+    <div class="modal-body">
+      <label class="field">
+        <span class="field-label">Папка по умолчанию</span>
+        <div class="field-row">
+          <input id="set-dir" type="text" readonly>
+          <button id="set-browse" class="btn" type="button">Обзор</button>
+        </div>
+      </label>
+      <label class="field field-inline">
+        <span class="field-label">Потоков (сегментов)</span>
+        <select id="set-segments">
+          <option>1</option><option>2</option><option>4</option><option>8</option><option>16</option><option>32</option>
+        </select>
+      </label>
+      <label class="field field-inline">
+        <span class="field-label">Одновременных загрузок</span>
+        <input id="set-concurrent" type="number" min="1" max="10" step="1">
+      </label>
+      <label class="field field-inline">
+        <span class="field-label">Ограничение скорости, КБ/с (0 — без лимита)</span>
+        <input id="set-speedlimit" type="number" min="0" step="10">
+      </label>
+      <label class="field field-inline">
+        <span class="field-label">Тема оформления</span>
+        <select id="set-theme">
+          <option value="system">Системная</option>
+          <option value="light">Светлая</option>
+          <option value="dark">Тёмная</option>
+        </select>
+      </label>
+      <label class="checkbox-row">
+        <input id="set-notify" type="checkbox">
+        <span>Показывать уведомления по завершении</span>
+      </label>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" data-close="dialog-settings">Отмена</button>
+      <button id="settings-save" class="btn btn-primary">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<!-- Confirm delete dialog -->
+<div id="dialog-confirm" class="modal-backdrop" hidden>
+  <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="modal-header">
+      <h2 id="confirm-title">Удалить загрузку?</h2>
+      <button class="btn btn-icon modal-close" data-close="dialog-confirm" aria-label="Закрыть" title="Закрыть (Esc)">✕</button>
+    </div>
+    <div class="modal-body">
+      <p id="confirm-text" class="confirm-text"></p>
+      <label class="checkbox-row">
+        <input id="confirm-delete-file" type="checkbox">
+        <span>Удалить также файл с диска</span>
+      </label>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" data-close="dialog-confirm">Отмена</button>
+      <button id="confirm-ok" class="btn btn-danger">Удалить</button>
+    </div>
+  </div>
+</div>
+
+<!-- Context menu -->
+<div id="context-menu" class="context-menu" hidden role="menu"></div>
+
+<!-- Toast -->
+<div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
+</body>
+</html>
