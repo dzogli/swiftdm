@@ -1,7 +1,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const els = { dot: $("statusDot"), statusText: $("statusText"), hint: $("hint"), enabled: $("enabled"), minSize: $("minSize"), notify: $("notify"), error: $("error") };
+const els = { dot: $("statusDot"), statusText: $("statusText"), hint: $("hint"), enabled: $("enabled"), minSize: $("minSize"), notify: $("notify"), videoBtn: $("videoBtn"), error: $("error") };
 
 function send(msg) {
   return new Promise((resolve) => {
@@ -36,6 +36,7 @@ async function refresh() {
   els.enabled.checked = !!resp.enabled;
   els.minSize.value = String(resp.minSizeMB || 0);
   els.notify.checked = !!resp.notifyOnSend;
+  els.videoBtn.checked = resp.showVideoButton !== false;
 }
 
 async function save(patch) {
@@ -55,6 +56,7 @@ function minSizeValue() {
 }
 
 els.enabled.addEventListener("change", () => save({ enabled: els.enabled.checked }));
+els.videoBtn.addEventListener("change", () => save({ showVideoButton: els.videoBtn.checked }));
 els.notify.addEventListener("change", () => save({ notifyOnSend: els.notify.checked }));
 els.minSize.addEventListener("input", () => save({ minSizeMB: minSizeValue() }));
 els.minSize.addEventListener("change", () => {

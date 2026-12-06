@@ -1,11 +1,43 @@
 {
   "manifest_version": 3,
   "name": "SwiftDM Integration",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Перехватывает загрузки браузера и передаёт их в приложение SwiftDM.",
-  "permissions": ["downloads", "cookies", "storage", "contextMenus", "notifications"],
-  "host_permissions": ["<all_urls>", "http://127.0.0.1:17891/*"],
-  "background": { "service_worker": "background.js" },
-  "action": { "default_popup": "popup.html", "default_title": "SwiftDM Integration" },
-  "icons": { "16": "icon16.png", "48": "icon48.png", "128": "icon128.png" }
+  "permissions": [
+    "downloads",
+    "cookies",
+    "storage",
+    "contextMenus",
+    "notifications",
+    "webRequest"
+  ],
+  "host_permissions": [
+    "<all_urls>",
+    "http://127.0.0.1:17891/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "SwiftDM Integration"
+  },
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
 }

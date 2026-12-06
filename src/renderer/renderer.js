@@ -310,8 +310,13 @@
     renderSegments(refs, item);
 
     // actions
-    refs.actions.textContent = '';
-    buildActions(refs.actions, item);
+    // Rebuild the buttons only when the status changes. Rebuilding on every progress tick
+    // replaces the button between mousedown and mouseup, and the click is lost.
+    if (refs.actionsKey !== item.status) {
+      refs.actions.textContent = '';
+      buildActions(refs.actions, item);
+      refs.actionsKey = item.status;
+    }
 
     // selected state
     refs.el.classList.toggle('selected', id === selectedId);
@@ -410,8 +415,8 @@
       if (!refs) {
         refs = createRow(item);
         rows.set(item.id, refs);
-        updateRow(item.id);
       }
+      updateRow(item.id); // existing rows too: their status/buttons may have changed
       const want = listEl.children[index];
       if (want !== refs.el) {
         listEl.insertBefore(refs.el, want || null);
@@ -828,11 +833,13 @@
   }
 
   // ---------- API events ----------
+  let fullRefreshScheduled = false;
   function throttleFullRefresh() {
-    if (rafScheduled) return;
-    rafScheduled = true;
+    // Own flag: it must not be swallowed by a pending counts refresh.
+    if (fullRefreshScheduled) return;
+    fullRefreshScheduled = true;
     requestAnimationFrame(() => {
-      rafScheduled = false;
+      fullRefreshScheduled = false;
       renderList();
     });
   }

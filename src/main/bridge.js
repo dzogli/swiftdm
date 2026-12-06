@@ -15,7 +15,7 @@ const PORT = 17891;
 const EXT_ORIGIN = /^chrome-extension:\/\/[a-p]{32}$/;
 const LOCAL_HOST = /^(127\.0\.0\.1|localhost):\d+$/;
 
-function startBridge({ onAdd, version }) {
+function startBridge({ onAdd, version, port = PORT }) {
   const server = http.createServer((req, res) => {
     const origin = req.headers.origin || '';
     const fetchSite = req.headers['sec-fetch-site'];
@@ -72,7 +72,7 @@ function startBridge({ onAdd, version }) {
     send(404, { error: 'not found' });
   });
   server.on('error', () => { /* port busy: bridge disabled, app keeps working */ });
-  server.listen(PORT, '127.0.0.1');
+  server.listen(port, '127.0.0.1');
   return server;
 }
 

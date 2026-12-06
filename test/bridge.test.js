@@ -4,7 +4,8 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
-const { startBridge, PORT } = require('../src/main/bridge');
+const { startBridge } = require('../src/main/bridge');
+let PORT = 0; // chosen at runtime, so the test never collides with an installed SwiftDM
 const { DownloadEngine } = require('../src/main/engine');
 
 const EXT = 'chrome-extension://' + 'a'.repeat(32);
@@ -43,8 +44,9 @@ function call(method, urlPath, { origin, host, headers = {}, body } = {}) {
 
   const engine = new DownloadEngine({ stateFile: path.join(dir, 's.json'), defaultDir: dir });
   const added = [];
-  const bridge = startBridge({ version: '9.9.9', onAdd: (m) => { added.push(m); return engine.add({ ...m, dir }); } });
-  await new Promise((r) => setTimeout(r, 200));
+  const bridge = startBridge({ port: 0, version: '9.9.9', onAdd: (m) => { added.push(m); return engine.add({ ...m, dir }); } });
+  await new Promise((r) => bridge.once('listening', r));
+  PORT = bridge.address().port;
 
   let n = 0;
   const t = async (name, fn) => { try { await fn(); console.log('  ok  ', name); n++; } catch (e) { console.log('  FAIL', name, '\n      ', e.message); process.exitCode = 1; } };

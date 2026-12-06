@@ -3,3 +3,4 @@ dist/
 *.part
 .DS_Store
 test/smoke-*.png
+test/ui-*.png
