@@ -3,10 +3,12 @@ const { app, BrowserWindow, ipcMain, dialog, shell, Notification, clipboard, nat
 const path = require('path');
 const fs = require('fs');
 const { DownloadEngine } = require('./engine');
+const { startBridge } = require('./bridge');
 
 let win = null;
 let engine = null;
 let settings = null;
+let bridge = null;
 
 const defaults = () => ({
   downloadDir: app.getPath('downloads'),
@@ -142,10 +144,14 @@ if (!gotLock) {
       }
     });
     registerIpc();
+    bridge = startBridge({
+      version: app.getVersion(),
+      onAdd: ({ url, filename, headers }) => engine.add({ url, filename, headers, dir: settings.downloadDir, segments: settings.segments }),
+    });
     createWindow();
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });
 
-  app.on('before-quit', () => { if (engine) engine.destroy(); });
+  app.on('before-quit', () => { if (bridge) bridge.close(); if (engine) engine.destroy(); });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 }

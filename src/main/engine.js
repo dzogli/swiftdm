@@ -837,6 +837,13 @@ class DownloadEngine extends EventEmitter {
               nextHeaders = { ...extraHeaders };
               delete nextHeaders.Range;
             }
+            // Never leak credentials to a different host after a redirect.
+            if (new URL(nextUrl).host !== new URL(url).host) {
+              nextHeaders = { ...nextHeaders };
+              for (const k of Object.keys(nextHeaders)) {
+                if (/^(cookie|authorization|proxy-authorization)$/i.test(k)) delete nextHeaders[k];
+              }
+            }
             this._sendRequest(nextUrl, nextMethod, nextHeaders, redirectsLeft - 1).then(
               (r) => done(null, r),
               (e) => done(e)

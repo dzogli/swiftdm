@@ -44,6 +44,8 @@ server.listen(0, '127.0.0.1', async () => {
   await js(`document.getElementById('btn-add').click()`);
   await new Promise((r) => setTimeout(r, 500));
   fs.writeFileSync(path.join(__dirname, 'smoke-add.png'), (await win.webContents.capturePage()).toPNG());
+  const ping = await new Promise((res) => http.get({ host: '127.0.0.1', port: 17891, path: '/ping', headers: { Origin: 'chrome-extension://' + 'a'.repeat(32), 'X-SwiftDM': '1' } }, (r) => { let d = ''; r.on('data', (c) => (d += c)); r.on('end', () => res(r.statusCode + ' ' + d)); }).on('error', (e) => res('ERR ' + e.message)));
+  console.log('bridge ping:', ping);
   console.log('console errors:', JSON.stringify(errs));
   console.log('rows:', await js(`document.querySelectorAll('.row, .download-row, [data-id]').length`));
   app.exit(0);

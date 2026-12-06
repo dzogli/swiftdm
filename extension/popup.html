@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SwiftDM Integration</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="wrap">
+    <div class="header"><span class="title">SwiftDM</span><span class="sub">Интеграция с загрузками</span></div>
+
+    <div class="status-row">
+      <span id="statusDot" class="dot dot-unknown" aria-hidden="true"></span>
+      <span id="statusText" class="status-text">Проверка…</span>
+    </div>
+    <div id="hint" class="hint" hidden>Запустите приложение, и загрузки будут перехватываться</div>
+
+    <div class="divider"></div>
+
+    <label class="row toggle-row" for="enabled">
+      <span class="label">Перехватывать загрузки</span>
+      <input id="enabled" type="checkbox" class="switch">
+    </label>
+
+    <div class="row">
+      <label class="label" for="minSize">Минимальный размер, МБ</label>
+      <input id="minSize" type="number" min="0" step="1" value="0" inputmode="numeric">
+    </div>
+    <div class="subhint">0 = все</div>
+
+    <label class="row toggle-row" for="notify">
+      <span class="label">Уведомлять об отправке</span>
+      <input id="notify" type="checkbox" class="switch">
+    </label>
+
+    <div id="error" class="error" hidden></div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
